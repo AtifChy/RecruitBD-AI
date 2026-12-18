@@ -20,6 +20,7 @@ jobs:
     env:
       MODEL_REVISION: ${{ vars.MODEL_REVISION }}
       MINIMUM_INDEX_JOBS: ${{ vars.MINIMUM_INDEX_JOBS }}
+      SNAPSHOT_BRANCH: ${{ vars.SNAPSHOT_BRANCH || 'snapshots' }}
       HF_HUB_CACHE: /home/runner/.cache/huggingface/hub
       TOKENIZERS_PARALLELISM: "false"
       OPENBLAS_NUM_THREADS: "1"
@@ -57,12 +58,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          DEFAULT_BRANCH="${{ github.event.repository.default_branch }}"
+          if [[ ! "$SNAPSHOT_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "Invalid SNAPSHOT_BRANCH: $SNAPSHOT_BRANCH"
+            exit 1
+          fi
+          if [[ -n "$DEFAULT_BRANCH" && "$SNAPSHOT_BRANCH" == "$DEFAULT_BRANCH" ]] || [[ "$SNAPSHOT_BRANCH" == "main" ]]; then
+            echo "SNAPSHOT_BRANCH must be a dedicated branch, not the default branch."
+            exit 1
+          fi
           gh release create "$BUILD_ID" work/snapshot.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$BUILD_ID" --notes "Validated RecruitBD index snapshot."
           URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${BUILD_ID}/snapshot.zip"
-          uv run --locked python -m scripts.publish_pointer --archive work/snapshot.zip --build-id "$BUILD_ID" --url "$URL" --output artifacts/latest.json
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add artifacts/latest.json
-          git commit -m "chore: publish RecruitBD snapshot $BUILD_ID"
-          git push
-# Validate a manual v2 publication before merging this branch into the default branch.
+          uv run --locked python -m scripts.publish_pointer --archive work/snapshot.zip --build-id "$BUILD_ID" --url "$URL" --output work/latest.json
+          POINTER_DIR="$(mktemp -d)"
+          trap 'git worktree remove --force "$POINTER_DIR" 2>/dev/null || rm -rf "$POINTER_DIR"' EXIT
+          if git fetch --depth 1 origin "refs/heads/$SNAPSHOT_BRANCH:refs/remotes/origin/$SNAPSHOT_BRANCH" 2>/dev/null; then
+            git worktree add -B "$SNAPSHOT_BRANCH" "$POINTER_DIR" "refs/remotes/origin/$SNAPSHOT_BRANCH"
+          else
+            git worktree add --detach "$POINTER_DIR"
+            git -C "$POINTER_DIR" checkout --orphan "$SNAPSHOT_BRANCH"
+            git -C "$POINTER_DIR" rm -rf . >/dev/null 2>&1 || true
+          fi
+          mkdir -p "$POINTER_DIR/artifacts"
+          cp work/latest.json "$POINTER_DIR/artifacts/latest.json"
+          git -C "$POINTER_DIR" add artifacts/latest.json
+          git -C "$POINTER_DIR" -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" commit -m "chore: publish RecruitBD snapshot $BUILD_ID"
+          git -C "$POINTER_DIR" push origin "HEAD:refs/heads/$SNAPSHOT_BRANCH"

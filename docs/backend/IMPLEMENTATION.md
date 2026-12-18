@@ -102,16 +102,17 @@ The exported schema is [openapi.json](openapi.json). Run `cd frontend && bun run
 
 *Source: [snapshot-refresh.html](../diagrams/snapshot-refresh.html)*
 
-`.github/workflows/nightly-v2.yml` scrapes, normalizes, embeds, validates and publishes an immutable GitHub release, then commits `artifacts/latest.json`. Set repository variables:
+`.github/workflows/nightly-v2.yml` scrapes, normalizes, embeds, validates and publishes an immutable GitHub release, then updates `artifacts/latest.json` on a dedicated orphan branch (`snapshots` by default, never the default branch). Set repository variables:
 
 - `MODEL_REVISION=faf4aa4225822f3bc6376869cb1164e8e3feedd0`.
 - `MINIMUM_INDEX_JOBS` to a reviewed positive active-job floor. It deliberately fails publication when unset.
+- `SNAPSHOT_BRANCH` (optional, default `snapshots`): dedicated branch for `artifacts/latest.json`; the workflow rejects the default branch or `main`.
 
-The v2 workflow retains the existing midnight UTC schedule (06:00 Asia/Dhaka); change its cron to `0 18 * * *` if Bangladesh midnight is intended. The original workflow has been removed, leaving a single active publisher. Schedules start on the default branch after merging; validate a manual v2 publication before merging or deploying. No GitHub workflow was executed by this implementation task.
+The workflow runs on a midnight UTC schedule (06:00 Asia/Dhaka); change its cron to `0 18 * * *` if Bangladesh midnight is intended. Note that GitHub Actions only triggers `on: schedule` workflows from the default branch (`main`), while the published pointer lives on `snapshots` so `main` and `deploy` histories stay clean.
 
-Set `SNAPSHOT_POINTER_URL` to your controlled public pointer and include each download/redirect host in `SNAPSHOT_ALLOWED_HOSTS`. Runtime polls hourly, bounds downloads and archive extraction, validates hashes/model compatibility and atomically activates the snapshot. Bad downloads preserve the previous snapshot. Existing readers finish with their original mapping. A retained identical build can be reused for rollback or an activation retry; conflicting contents under the same ID are rejected. Private GitHub releases require a separate authenticated storage adapter.
+Set `SNAPSHOT_POINTER_URL` (for example `https://raw.githubusercontent.com/<owner>/<repo>/snapshots/artifacts/latest.json`) and include each download/redirect host in `SNAPSHOT_ALLOWED_HOSTS`. Runtime polls hourly, bounds downloads and archive extraction, validates hashes/model compatibility and atomically activates the snapshot. Bad downloads preserve the previous snapshot. Existing readers finish with their original mapping. A retained identical build can be reused for rollback or an activation retry; conflicting contents under the same ID are rejected. Private GitHub releases require a separate authenticated storage adapter.
 
-Release/pointer publication needs `contents: write`. Branch protection may require another pointer destination; do not weaken protections automatically. Review live upstream source/salary conventions and publication counts before rollout.
+Release/pointer publication needs `contents: write`. Pushing `artifacts/latest.json` to the dedicated `snapshots` branch preserves branch protections on `main` and `deploy`. Review live upstream source/salary conventions and publication counts before rollout.
 
 ## Optional Supabase accounts & RLS schema
 
@@ -123,6 +124,12 @@ Anonymous CV parsing and matching require no database. To enable cloud-synced pr
 
 ## Deployment
 
+### Branching & Deployment Model
+
+- `main` (default branch): application code, docs, tests, and GitHub Actions workflow definitions (required by GitHub Actions so `on: schedule` triggers run). Never receives automated snapshot commits.
+- `deploy`: deployment configuration, rollout adjustments, and hosting target branch. Connect Railway/hosting to `deploy` rather than `main`; merge `main` into `deploy` to release, and open a PR from `deploy` to `main` when promoting workflow updates.
+- `snapshots` (orphan branch, configurable via `SNAPSHOT_BRANCH`): updated nightly by `.github/workflows/nightly-v2.yml` with only `artifacts/latest.json`, keeping `main` and `deploy` histories clean and compatible with branch protection.
+
 Build with the repository root as Docker context:
 
 ```bash
@@ -131,8 +138,8 @@ docker volume create recruitbd-index
 docker run --name recruitbd-backend --cpus=2 --memory=1g --memory-swap=1g --env-file .env -p 8000:8000 -v recruitbd-index:/app/index recruitbd-backend
 ```
 
-The image contains the serving dependency set and pinned model; CI-only FastEmbed/Torch-free indexing helpers stay outside the serving environment. Source and model files are readable by the non-root runtime user. The index volume must be writable by UID 10001. Configure a valid public snapshot pointer for cold startup with an empty volume. Docker sets `MODEL_DIR=/app/models/embedding` and `INDEX_DIR=/app/index`; `PORT` controls the listening port.
+The image contains the serving dependency set and pinned model; CI-only FastEmbed/Torch-free indexing helpers stay outside the serving environment. Source and model files are readable by the non-root runtime user. The index volume must be writable by UID 10001. Configure a valid public snapshot pointer (`SNAPSHOT_POINTER_URL=https://raw.githubusercontent.com/<owner>/<repo>/snapshots/artifacts/latest.json`) for cold startup with an empty volume. Docker sets `MODEL_DIR=/app/models/embedding` and `INDEX_DIR=/app/index`; `PORT` controls the listening port.
 
-On Railway, change the service source root to the repository root, select the root Dockerfile and set service variable `MODEL_REVISION` to the same pinned SHA. The Dockerfile declares its corresponding build `ARG`. Set runtime variables, health-check path `/readyz`, timeout 180 seconds, failure restart policy with maximum retries 3 and a writable `/app/index` volume if available. Railway currently deprecates Config as Code for new services. Use the dashboard/current IaC workflow and verify the hosting settings before rollout. See [Dockerfile variables](https://docs.railway.com/builds/dockerfiles), [Config as Code status](https://docs.railway.com/config-as-code) and [health checks](https://docs.railway.com/deployments/healthchecks).
+On Railway, deploy from the `deploy` branch (instead of `main`), set the service source root to the repository root, select the root Dockerfile and set service variable `MODEL_REVISION` to the same pinned SHA. The Dockerfile declares its corresponding build `ARG`. Set runtime variables, health-check path `/readyz`, timeout 180 seconds, failure restart policy with maximum retries 3 and a writable `/app/index` volume if available. Railway currently deprecates Config as Code for new services. Use the dashboard/current IaC workflow and verify the hosting settings before rollout. See [Dockerfile variables](https://docs.railway.com/builds/dockerfiles), [Config as Code status](https://docs.railway.com/config-as-code) and [health checks](https://docs.railway.com/deployments/healthchecks).
 
 Test the actual 2 vCPU/1 GiB Linux container with long documents, simultaneous parse/match, repeated refresh and cold startup. Earlier Windows measurements are not a Linux memory guarantee. Real-world held-out English/Bangla ranking quality and scanned-CV OCR accuracy remain important pre-release evaluations. Geographic IDs/hierarchy and distributed quotas are not implemented. The current implementation was neither deployed nor published during this task.

@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ["frontend/**", "docs/backend/openapi.json", ".github/workflows/frontend-checks.yml"]
   push:
-    branches: [main, rewrite]
+    branches: [main, deploy]
     paths: ["frontend/**", "docs/backend/openapi.json"]
 permissions:
   contents: read

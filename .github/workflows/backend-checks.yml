@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ["backend/**", "scripts/**", "eval/**", "ml/**", "tests/**", "pyproject.toml", "uv.lock", "Dockerfile", ".github/workflows/backend-checks.yml"]
   push:
-    branches: [main, rewrite]
+    branches: [main, deploy]
     paths: ["backend/**", "scripts/**", "eval/**", "ml/**", "tests/**", "pyproject.toml", "uv.lock"]
 permissions:
   contents: read
